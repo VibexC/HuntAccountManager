@@ -10,7 +10,7 @@ except Exception:
     Image = ImageTk = None
 
 APP_NAME = "Hunt Account Manager"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 STEAMID64_BASE = 76561197960265728
 GAME_EXE_NAMES = {"hunt.exe", "huntgame.exe", "huntshowdown.exe"}
 
@@ -258,6 +258,7 @@ class HuntAccountManager:
             ("▤  Override userdata…", self.override_userdata, "#a8323c", "#c3444d"),
             ("▱  Locate Hunt userdata folder…", self.locate_userdata, "#294f6b", "#356789"),
             ("📂  Open selected backup folder", self.open_selected_backup_folder, "#294f6b", "#356789"),
+            ("⇧  Import backup…", self.import_backup, "#294f6b", "#356789"),
         ]
         for label, command, normal, hover in action_buttons:
             button = tk.Button(button_row, text=label, command=command,
@@ -345,6 +346,48 @@ class HuntAccountManager:
         except Exception as exc:
             self.log(f"Could not open backup folder {folder}: {exc}")
             messagebox.showerror(APP_NAME, f"Could not open backup folder:\\n{folder}\\n\\n{exc}")
+
+    def import_backup(self):
+        """Import an existing backup folder for the currently selected Steam account."""
+        account = self.selected_account()
+        if not account:
+            messagebox.showinfo(APP_NAME, "Select a Steam account first.")
+            return
+        if hunt_running():
+            messagebox.showwarning(APP_NAME, "Close Hunt: Showdown before importing a backup.")
+            return
+        source = filedialog.askdirectory(
+            parent=self.root,
+            title=f"Select backup folder to import for {account['persona']}"
+        )
+        if not source:
+            return
+        source = Path(source)
+        if not source.is_dir() or not any(p.is_file() for p in source.rglob("*")):
+            messagebox.showerror(APP_NAME, "The selected folder does not contain any files.")
+            return
+        account_dir = self.userdata_root / account["steamid"]
+        account_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        destination = account_dir / f"default_imported_{stamp}"
+        temporary = account_dir / f"{destination.name}.partial"
+        try:
+            shutil.copytree(source, temporary)
+            file_count = sum(1 for p in temporary.rglob("*") if p.is_file())
+            total_bytes = sum(p.stat().st_size for p in temporary.rglob("*") if p.is_file())
+            if not file_count or not total_bytes:
+                shutil.rmtree(temporary, ignore_errors=True)
+                raise RuntimeError("The imported backup is empty after copying.")
+            os.replace(temporary, destination)
+            self._record_backup_metadata(account["steamid"], destination, file_count, total_bytes, "import")
+            self.log(f"Imported backup for {account['steamid']}: {file_count} files, {total_bytes} bytes <- {source} -> {destination}")
+            self.status_var.set(f"Imported backup for {account['persona']}")
+            self.refresh_accounts()
+            messagebox.showinfo(APP_NAME, f"Backup imported successfully.\\n\\nAccount: {account['persona']}\\nFiles: {file_count}\\nSize: {total_bytes:,} bytes")
+        except Exception as exc:
+            shutil.rmtree(temporary, ignore_errors=True)
+            self.log(f"Backup import failed for {account['steamid']}: {exc}")
+            messagebox.showerror(APP_NAME, f"Could not import backup:\\n{exc}")
 
     def on_auto_toggle(self):
         self.save_settings()
