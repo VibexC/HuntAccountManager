@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, re, json, time, shutil, threading, urllib.request, urllib.error, subprocess, sys
+import os, re, json, time, shutil, threading, urllib.request, urllib.error, subprocess, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 from datetime import datetime
 import tkinter as tk
@@ -10,7 +10,7 @@ except Exception:
     Image = ImageTk = None
 
 APP_NAME = "Hunt Account Manager"
-APP_VERSION = "1.1.9"
+APP_VERSION = "1.2.0"
 STEAMID64_BASE = 76561197960265728
 GAME_EXE_NAMES = {"hunt.exe", "huntgame.exe", "huntshowdown.exe"}
 
@@ -172,6 +172,7 @@ class HuntAccountManager:
         self.log(f"Started {APP_NAME} {APP_VERSION}")
         self.log(f"Steam: {self.steam_root}")
         self.log(f"Hunt userdata folder: {self.profile_file}")
+        self.log(f"Backup storage folder: {self.userdata_root}")
         self.root.after(1500, self.monitor_tick)
 
     def load_settings(self):
@@ -256,6 +257,7 @@ class HuntAccountManager:
             ("⟲  Restore selected account", self.manual_restore, "#a8323c", "#c3444d"),
             ("▤  Override userdata…", self.override_userdata, "#a8323c", "#c3444d"),
             ("▱  Locate Hunt userdata folder…", self.locate_userdata, "#294f6b", "#356789"),
+            ("📂  Open selected backup folder", self.open_selected_backup_folder, "#294f6b", "#356789"),
         ]
         for label, command, normal, hover in action_buttons:
             button = tk.Button(button_row, text=label, command=command,
@@ -323,6 +325,26 @@ class HuntAccountManager:
         except Exception as exc:
             self.delete_backup_var.set(False)
             messagebox.showerror(APP_NAME, f"Could not delete backups: {exc}")
+
+    def open_selected_backup_folder(self):
+        """Open the selected Steam account's backup directory in File Explorer."""
+        account = self.selected_account()
+        if not account:
+            messagebox.showinfo(APP_NAME, "Select a Steam account first.")
+            return
+        folder = self.userdata_root / account["steamid"]
+        folder.mkdir(parents=True, exist_ok=True)
+        self.log(f"Opening backup folder for {account['steamid']}: {folder}")
+        try:
+            if os.name == "nt":
+                os.startfile(str(folder))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        except Exception as exc:
+            self.log(f"Could not open backup folder {folder}: {exc}")
+            messagebox.showerror(APP_NAME, f"Could not open backup folder:\\n{folder}\\n\\n{exc}")
 
     def on_auto_toggle(self):
         self.save_settings()
@@ -681,12 +703,12 @@ class HuntAccountManager:
                     req = urllib.request.Request(url, headers={"User-Agent": "HuntAccountManager/1.1.5"})
                     with urllib.request.urlopen(req, timeout=8) as response:
                         xml = response.read().decode("utf-8", errors="replace")
-                    match = re.search(r"<avatarFull><!\\[CDATA\\[(.*?)\\]\\]></avatarFull>", xml, re.S)
-                    if not match:
-                        match = re.search(r"<avatarFull>(.*?)</avatarFull>", xml, re.S)
-                    if not match:
-                        raise ValueError("Public avatar not available")
-                    avatar_url = match.group(1).strip()
+                    # Parse XML correctly; ElementTree unwraps CDATA into element text.
+                    xml_root = ET.fromstring(xml)
+                    avatar_node = xml_root.find(".//avatarFull")
+                    avatar_url = (avatar_node.text or "").strip() if avatar_node is not None else ""
+                    if not avatar_url.lower().startswith(("https://", "http://")):
+                        raise ValueError("Steam profile XML did not contain a valid avatarFull URL")
                     req = urllib.request.Request(avatar_url, headers={"User-Agent": "HuntAccountManager/1.1.5"})
                     with urllib.request.urlopen(req, timeout=8) as response:
                         cache.write_bytes(response.read())
