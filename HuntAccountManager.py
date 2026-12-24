@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, re, json, time, shutil, threading, urllib.request, urllib.error, subprocess, sys, xml.etree.ElementTree as ET
+import os, re, json, time, shutil, threading, urllib.request, urllib.error, subprocess, sys, hashlib, xml.etree.ElementTree as ET
 from pathlib import Path
 from datetime import datetime
 import tkinter as tk
@@ -10,9 +10,37 @@ except Exception:
     Image = ImageTk = None
 
 APP_NAME = "Hunt Account Manager"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.7"
 STEAMID64_BASE = 76561197960265728
 GAME_EXE_NAMES = {"hunt.exe", "huntgame.exe", "huntshowdown.exe"}
+
+
+def app_data_root():
+    """Use the existing Microsoft Store Python data folder where this user's
+    Hunt backups already live. This keeps backup creation, listing, restore,
+    deletion and metadata on exactly the same path. If that package folder is
+    unavailable, fall back to the normal shared Windows Local AppData folder.
+    """
+    if os.name == "nt":
+        user_profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
+        packages = user_profile / "AppData" / "Local" / "Packages"
+        try:
+            candidates = sorted(
+                packages.glob("PythonSoftwareFoundation.Python*"),
+                key=lambda p: p.name.lower()
+            )
+            for package in candidates:
+                store_root = package / "LocalCache" / "Local" / "HuntAccountManager"
+                store_userdata = store_root / "Userdata"
+                # Prefer the package location that already contains this user's backups.
+                if store_userdata.is_dir() and any(store_userdata.iterdir()):
+                    return store_root
+            if candidates:
+                return candidates[0] / "LocalCache" / "Local" / "HuntAccountManager"
+        except OSError:
+            pass
+        return user_profile / "AppData" / "Local" / "HuntAccountManager"
+    return Path.home() / ".local" / "share" / "HuntAccountManager"
 
 
 def steam_roots():
@@ -148,7 +176,7 @@ class HuntAccountManager:
         self.accounts = discover_accounts(self.steam_root)
         self.selected_sid = None
         self.profile_file = find_game(self.steam_root)
-        self.data_root = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "HuntAccountManager"
+        self.data_root = app_data_root()
         self.userdata_root = self.data_root / "Userdata"
         self.config_file = self.data_root / "settings.json"
         self.log_file = self.data_root / "logs" / "application.log"
@@ -218,7 +246,6 @@ class HuntAccountManager:
 
         top = ttk.Frame(self.root, padding=(24, 16, 24, 8)); top.pack(fill="x")
         ttk.Label(top, text="HUNT ACCOUNT MANAGER", style="Header.TLabel").pack(anchor="w")
-        ttk.Label(top, text="Steam accounts · Hunt: Showdown 1896 userdata", style="Muted.TLabel").pack(anchor="w", pady=(3, 0))
 
         body = ttk.Frame(self.root, padding=(22, 8, 22, 10)); body.pack(fill="both", expand=True)
         accounts_panel = tk.Frame(body, bg="#111b25", highlightthickness=1, highlightbackground="#294052", padx=12, pady=10)
@@ -237,7 +264,7 @@ class HuntAccountManager:
         info_row = tk.Frame(body, bg="#111b25", highlightthickness=1, highlightbackground="#294052", padx=14, pady=12)
         info_row.pack(fill="x", pady=(12, 0))
         selected = tk.Frame(info_row, bg="#111b25"); selected.pack(side="left", fill="both", expand=True, padx=(0, 16))
-        tk.Label(selected, text="STEAM PROFILE · SELECTED ACCOUNT", bg="#111b25", fg="#f2f6fb", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
+        tk.Label(selected, text="STEAM ACCOUNT · SELECTED ACCOUNT", bg="#111b25", fg="#f2f6fb", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
         self.account_detail = tk.StringVar(value="Select an account to view its backup status.")
         tk.Label(selected, textvariable=self.account_detail, bg="#111b25", fg="#d5e0eb", justify="left", anchor="w", font=("Segoe UI", 10)).pack(side="left", fill="x", expand=True)
         current = tk.Frame(info_row, bg="#172535", padx=14, pady=12); current.pack(side="right", fill="y")
@@ -253,8 +280,8 @@ class HuntAccountManager:
         # non-destructive backup/location actions blue-grey.
         action_buttons = [
             ("⇄  Switch Account", self.switch_account, "#a8323c", "#c3444d"),
-            ("⬇  Backup selected account", self.manual_backup, "#294f6b", "#356789"),
-            ("⟲  Restore selected account", self.manual_restore, "#a8323c", "#c3444d"),
+            ("⬇  Backup selected account", self.manual_backup, "#c87824", "#e18d32"),
+            ("⟲  Restore selected account", self.manual_restore, "#287a45", "#369b5b"),
             ("▤  Override userdata…", self.override_userdata, "#a8323c", "#c3444d"),
             ("▱  Locate Hunt userdata folder…", self.locate_userdata, "#294f6b", "#356789"),
             ("📂  Open selected backup folder", self.open_selected_backup_folder, "#294f6b", "#356789"),
@@ -283,9 +310,22 @@ class HuntAccountManager:
         footer.pack(fill="x", padx=22, pady=(0, 10))
         self.status_var = tk.StringVar(value="Ready")
         self.footer_status = tk.Label(footer, textvariable=self.status_var, bg="#111b25", fg="#b9c8d7", anchor="w", font=("Segoe UI", 9))
-        self.footer_status.pack(fill="x")
+        self.footer_status.pack(side="left", fill="x", expand=True)
+        github_button = tk.Button(footer, text="GitHub ↗", command=lambda: self.open_github_page(),
+                                  bg="#243748", activebackground="#34516a", fg="#ffffff",
+                                  activeforeground="#ffffff", relief="flat", bd=0,
+                                  padx=14, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold"))
+        github_button.pack(side="right", padx=(12, 0))
         # Keep the existing logging backend without taking space from the dashboard.
         self.log_text = tk.Text(self.root, height=1, bg="#090d12", fg="#aeb7c5", relief="flat", font=("Consolas", 8), state="disabled")
+
+    def open_github_page(self):
+        url = "https://github.com/VibexC/HuntAccountManager"
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Could not open GitHub page:\n{url}\n\n{exc}")
 
     def _reflow_tiles(self, _event=None):
         """Six-column dashboard tiles at 1536px; wrap cleanly at narrower widths."""
@@ -573,9 +613,11 @@ class HuntAccountManager:
             messagebox.showinfo(APP_NAME, "Select the account whose saved userdata should be applied."); return
         if hunt_running():
             messagebox.showwarning(APP_NAME, "Close Hunt: Showdown completely before overriding userdata."); return
+        account_backup_root = self.userdata_root / str(account["steamid"])
         source = self.latest_backup_path(account["steamid"])
+        self.log(f"OVERRIDE PATH CHECK: data_root={self.data_root.resolve()}; userdata_root={self.userdata_root.resolve()}; account_root={account_backup_root.resolve()}; selected_source={source.resolve()}")
         if not source.is_dir() or not any(x.is_file() for x in source.rglob("*")):
-            messagebox.showerror(APP_NAME, f"No usable folder backup exists for {account['persona']}.\nExpected: {source}"); return
+            messagebox.showerror(APP_NAME, f"No usable folder backup exists for {account['persona']}.\nChecked: {account_backup_root}\nExpected latest backup: {source}"); return
         destination = self.profile_file
         if not destination.parent.exists():
             messagebox.showerror(APP_NAME, f"Hunt Profiles folder not found: {destination.parent}\nUse Locate Hunt userdata folder first."); return
@@ -780,34 +822,109 @@ class HuntAccountManager:
         self.account_detail.set(f"{a['persona']}  |  {a['account']}\nSteamID64: {a['steamid']}\n{info}")
 
     def safe_backup_current(self, steamid, reason="manual"):
+        """Create a backup transactionally and verify the final on-disk folder."""
         src = self.profile_file
-        if not src.is_dir():
-            self.log(f"Backup skipped: Hunt userdata folder not found at {src}")
-            return False
-        files = [f for f in src.rglob("*") if f.is_file()]
-        if not files:
-            self.log(f"Backup skipped: source folder is empty: {src}")
-            return False
-        dest_dir = self.userdata_root / steamid
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = self.backup_path(steamid)
-        if dest.exists():
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            dest = dest_dir / f"default_{stamp}_{reason}"
-        temp = dest_dir / (dest.name + ".partial")
-        if temp.exists(): shutil.rmtree(temp)
-        shutil.copytree(src, temp)
-        copied_bytes = sum(f.stat().st_size for f in temp.rglob("*") if f.is_file())
-        copied_files = sum(1 for f in temp.rglob("*") if f.is_file())
-        if copied_files == 0 or copied_bytes == 0:
-            shutil.rmtree(temp, ignore_errors=True)
-            raise RuntimeError(f"Backup verification failed: copied {copied_files} files / {copied_bytes} bytes from {src}")
-        os.replace(temp, dest)
-        self._record_backup_metadata(steamid, dest, copied_files, copied_bytes, reason)
-        self.log(f"Backed up userdata for {steamid}: {copied_files} files, {copied_bytes} bytes -> {dest}")
-        return True
+        dest_dir = self.userdata_root / str(steamid)
+        stage = "initialization"
+        temp = None
+        dest = None
+        self.log(f"BACKUP START: steamid={steamid}, reason={reason}, source={src}")
+        try:
+            if not src.is_dir():
+                self.log(f"BACKUP ABORT: source folder does not exist or is not a directory: {src}")
+                return False
+
+            source_files = [f for f in src.rglob("*") if f.is_file()]
+            source_bytes = sum(f.stat().st_size for f in source_files)
+            self.log(
+                f"BACKUP SOURCE CHECK: {len(source_files)} file(s), {source_bytes} bytes; "
+                f"source_exists={src.exists()}, source_is_dir={src.is_dir()}"
+            )
+            if not source_files or source_bytes <= 0:
+                self.log(f"BACKUP ABORT: source folder is empty: {src}")
+                return False
+
+            stage = "create-account-folder"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = self.backup_path(str(steamid))
+            if dest.exists():
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                dest = dest_dir / f"default_{stamp}_{reason}"
+            # Avoid even a highly unlikely timestamp collision.
+            suffix = 1
+            base_dest = dest
+            while dest.exists():
+                dest = base_dest.with_name(f"{base_dest.name}_{suffix}")
+                suffix += 1
+            temp = dest_dir / (dest.name + ".partial")
+            self.log(f"BACKUP DESTINATION RESERVED: final={dest}; temporary={temp}")
+
+            stage = "prepare-temporary-folder"
+            if temp.exists():
+                self.log(f"BACKUP CLEANUP: removing stale temporary folder: {temp}")
+                shutil.rmtree(temp) if temp.is_dir() else temp.unlink()
+
+            stage = "copy-source-to-temporary"
+            self.log(f"BACKUP COPY BEGIN: {src} -> {temp}")
+            shutil.copytree(src, temp)
+            temp_files = [f for f in temp.rglob("*") if f.is_file()]
+            copied_files = len(temp_files)
+            copied_bytes = sum(f.stat().st_size for f in temp_files)
+            self.log(f"BACKUP TEMP VERIFICATION: {temp}; {copied_files} file(s), {copied_bytes} bytes")
+            if copied_files != len(source_files) or copied_bytes != source_bytes or copied_files == 0:
+                raise RuntimeError(
+                    "Temporary backup verification failed: "
+                    f"source={len(source_files)} files/{source_bytes} bytes, "
+                    f"copy={copied_files} files/{copied_bytes} bytes"
+                )
+
+            stage = "move-temporary-to-final"
+            self.log(f"BACKUP FINALIZE BEGIN: {temp} -> {dest}")
+            os.replace(temp, dest)
+
+            stage = "verify-final-folder"
+            if not dest.is_dir():
+                raise RuntimeError(f"Final backup folder is missing after move: {dest}")
+            final_files = [f for f in dest.rglob("*") if f.is_file()]
+            final_count = len(final_files)
+            final_bytes = sum(f.stat().st_size for f in final_files)
+            self.log(f"BACKUP FINAL VERIFICATION: {dest}; {final_count} file(s), {final_bytes} bytes")
+            if final_count != len(source_files) or final_bytes != source_bytes or final_count == 0:
+                raise RuntimeError(
+                    "Final backup verification failed: "
+                    f"source={len(source_files)} files/{source_bytes} bytes, "
+                    f"final={final_count} files/{final_bytes} bytes at {dest}"
+                )
+
+            stage = "write-backup-metadata"
+            self._record_backup_metadata(str(steamid), dest, final_count, final_bytes, reason)
+            # Verify once more after metadata is written; metadata is outside the backup folder.
+            if not dest.is_dir() or sum(1 for f in dest.rglob("*") if f.is_file()) != final_count:
+                raise RuntimeError(f"Final backup folder changed unexpectedly after metadata write: {dest}")
+
+            self.log(
+                f"BACKUP SUCCESS: steamid={steamid}; {final_count} file(s), {final_bytes} bytes; "
+                f"final_folder={dest}; exists={dest.exists()}"
+            )
+            return True
+        except Exception as exc:
+            self.log(
+                f"BACKUP FAILURE: stage={stage}; steamid={steamid}; "
+                f"source={src}; temporary={temp}; final={dest}; "
+                f"error={type(exc).__name__}: {exc}"
+            )
+            # Keep any finalized folder for diagnosis/recovery. Only remove an incomplete
+            # temporary copy; never delete an existing valid backup here.
+            if temp is not None and temp.exists():
+                try:
+                    shutil.rmtree(temp) if temp.is_dir() else temp.unlink()
+                    self.log(f"BACKUP CLEANUP COMPLETE: removed incomplete temporary folder {temp}")
+                except Exception as cleanup_exc:
+                    self.log(f"BACKUP CLEANUP FAILURE: {temp}; {type(cleanup_exc).__name__}: {cleanup_exc}")
+            raise
 
     def manual_backup(self):
+        self.log(f"MANUAL BACKUP BUTTON: profile={Path(self.profile_file).resolve()}; userdata_root={Path(self.userdata_root).resolve()}; python={sys.executable}")
         a = self.selected_account()
         if not a:
             messagebox.showinfo(APP_NAME, "Select a Steam account first."); return
@@ -815,7 +932,9 @@ class HuntAccountManager:
         if not active or active["steamid"] != a["steamid"]:
             messagebox.showwarning(APP_NAME, "Manual backup is only allowed for the currently active Steam account. Select the account marked Current."); return
         if hunt_running():
+            self.log("MANUAL BACKUP BLOCKED: Hunt: Showdown process detected")
             messagebox.showwarning(APP_NAME, "Close Hunt: Showdown before creating a backup."); return
+        self.log(f"MANUAL BACKUP CHECKS PASSED: steamid={a['steamid']}; source={Path(self.profile_file).resolve()}; account_target={(self.userdata_root / str(a['steamid'])).resolve()}")
         try:
             ok = self.safe_backup_current(a["steamid"], "manual")
             if ok:
@@ -824,6 +943,20 @@ class HuntAccountManager:
             else: messagebox.showerror(APP_NAME, f"The Hunt userdata folder was not found:\n{self.profile_file}")
         except Exception as e:
             self.log(f"Backup failed: {e}"); messagebox.showerror(APP_NAME, str(e))
+
+    @staticmethod
+    def _folder_manifest(folder):
+        """Return a content manifest keyed by relative path (size + SHA-256)."""
+        root = Path(folder)
+        manifest = {}
+        for item in root.rglob("*"):
+            if item.is_file():
+                digest = hashlib.sha256()
+                with item.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                manifest[str(item.relative_to(root)).replace("\\", "/")] = (item.stat().st_size, digest.hexdigest())
+        return manifest
 
     def manual_restore(self):
         a = self.selected_account()
@@ -834,110 +967,217 @@ class HuntAccountManager:
             messagebox.showwarning(APP_NAME, "Manual restore is only allowed for the currently active Steam account. Select the account marked ACTIVE."); return
         if hunt_running():
             messagebox.showwarning(APP_NAME, "Close Hunt: Showdown before restoring userdata."); return
-        account_dir = self.userdata_root / a["steamid"]
-        backups = [p for p in account_dir.iterdir() if p.is_dir() and (p.name == "default" or p.name.startswith("default_"))] if account_dir.exists() else []
-        backups = [p for p in backups if any(f.is_file() for f in p.rglob("*"))]
+
+        account_dir = (self.userdata_root / str(a["steamid"])).resolve()
+        self.log(f"RESTORE SCAN: steamid={a['steamid']}; userdata_root={self.userdata_root.resolve()}; account_dir={account_dir}; exists={account_dir.is_dir()}")
+        backups = []
+        if account_dir.is_dir():
+            try:
+                for candidate in account_dir.iterdir():
+                    if not candidate.is_dir() or (candidate.name != "default" and not candidate.name.startswith("default_")):
+                        continue
+                    try:
+                        manifest = self._folder_manifest(candidate)
+                    except OSError as scan_error:
+                        self.log(f"RESTORE SKIP unreadable candidate: {candidate}; {scan_error}")
+                        continue
+                    if manifest:
+                        backups.append(candidate)
+                    else:
+                        self.log(f"RESTORE SKIP empty candidate: {candidate}")
+            except OSError as scan_error:
+                self.log(f"RESTORE SCAN FAILURE: {account_dir}; {scan_error}")
+                messagebox.showerror(APP_NAME, f"Could not read backup directory:\n{account_dir}\n\n{scan_error}")
+                return
         if not backups:
-            messagebox.showwarning(APP_NAME, "No usable backups exist for this account yet."); return
-        backups.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            messagebox.showwarning(APP_NAME, f"No usable backup folders exist for this account.\n\nChecked:\n{account_dir}"); return
+        backups.sort(key=lambda path: (path.stat().st_mtime, path.name), reverse=True)
         chosen = self._choose_backup_dialog(a, backups)
         if chosen is None:
             return
+        # Revalidate after the dialog: the folder may have been moved/deleted meanwhile.
+        chosen = Path(chosen)
+        self.log(f"RESTORE SELECTED: path={chosen}; exists={chosen.is_dir()}; account_dir={account_dir}")
+        if not chosen.is_dir() or chosen.parent.resolve() != account_dir or not self._folder_manifest(chosen):
+            messagebox.showerror(APP_NAME, f"The selected backup no longer exists or is empty:\n{chosen}\n\nNo data was changed.")
+            self.log(f"RESTORE ABORT: selected backup missing, outside account folder, or empty: {chosen}")
+            return
         if not self.profile_file.parent.exists():
             messagebox.showerror(APP_NAME, f"Hunt profile folder was not found:\n{self.profile_file.parent}\n\nStart Hunt once or use Locate Hunt userdata folder."); return
-        if not messagebox.askyesno(APP_NAME, f"Restore this backup for {a['persona']}?\n\nBackup: {chosen.name}\nDestination: {self.profile_file}\n\nThe current profile will first be copied to a safety backup.", icon="warning"):
+        destination = self.profile_file.resolve()
+        if not messagebox.askyesno(APP_NAME, f"Restore this backup for {a['persona']}?\n\nBackup: {chosen.name}\nSource: {chosen.resolve()}\nDestination: {destination}\n\nThe current profile will first be copied to a safety backup.", icon="warning"):
             return
         try:
             self.restore_from_path(a, chosen, "manual")
             self.status_var.set(f"Restored {chosen.name} for {a['persona']}")
             self.on_select()
+            messagebox.showinfo(APP_NAME, f"Restore verified successfully.\n\nBackup: {chosen.resolve()}\nDestination: {destination}")
         except Exception as e:
-            self.log(f"Restore failed: {e}"); messagebox.showerror(APP_NAME, str(e))
+            self.log(f"RESTORE FAILURE: {type(e).__name__}: {e}")
+            messagebox.showerror(APP_NAME, f"Restore failed; success was NOT reported.\n\n{e}")
 
     def _choose_backup_dialog(self, account, backups):
+        # Only pass paths that still exist and contain files into the selector.
+        valid = []
+        for path in backups:
+            path = Path(path)
+            try:
+                if path.is_dir() and any(item.is_file() for item in path.rglob("*")):
+                    valid.append(path.resolve())
+            except OSError as exc:
+                self.log(f"BACKUP SELECTOR SKIP: {path}; {exc}")
+        backups = valid
+        if not backups:
+            return None
+
         dialog = tk.Toplevel(self.root)
         dialog.title(f"Choose backup — {account['persona']}")
         dialog.configure(bg="#171d25")
         dialog.transient(self.root); dialog.grab_set()
-        dialog.geometry("620x390")
+        dialog.geometry("760x440")
         tk.Label(dialog, text=f"Select the backup to restore for {account['persona']}", bg="#171d25", fg="#f2f5f8", font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=18, pady=(16, 8))
-        tk.Label(dialog, text="Newest backups appear first. The live profile is not changed until you confirm.", bg="#171d25", fg="#aab5c3", font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 10))
+        tk.Label(dialog, text="Only existing, non-empty folders are listed. The full source path is shown below.", bg="#171d25", fg="#aab5c3", font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 10))
         frame = tk.Frame(dialog, bg="#171d25"); frame.pack(fill="both", expand=True, padx=18, pady=4)
         listing = tk.Listbox(frame, bg="#202a36", fg="#edf2f7", selectbackground="#8f303a", relief="flat", font=("Segoe UI", 10), activestyle="none")
         scroll = ttk.Scrollbar(frame, orient="vertical", command=listing.yview); listing.configure(yscrollcommand=scroll.set)
         listing.pack(side="left", fill="both", expand=True); scroll.pack(side="right", fill="y")
         for backup in backups:
-            count = sum(1 for f in backup.rglob("*") if f.is_file())
-            size = sum(f.stat().st_size for f in backup.rglob("*") if f.is_file())
-            saved_at = self.backup_created_at(account["steamid"], backup)
-            stamp = saved_at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-            meta = self._read_backup_metadata(account["steamid"]).get(backup.name, {})
-            count, size = meta.get("files", count), meta.get("bytes", size)
+            manifest = self._folder_manifest(backup)
+            count = len(manifest)
+            size = sum(item[0] for item in manifest.values())
+            stamp = datetime.fromtimestamp(backup.stat().st_mtime).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
             listing.insert("end", f"{stamp}   |   {count} files   |   {size:,} bytes   |   {backup.name}")
-        listing.selection_set(0)
+        path_var = tk.StringVar(value=str(backups[0]))
+        tk.Label(dialog, textvariable=path_var, bg="#171d25", fg="#aab5c3", font=("Segoe UI", 8), wraplength=710, justify="left").pack(anchor="w", padx=18, pady=(4, 8))
         result = {"path": None}
-        buttons = tk.Frame(dialog, bg="#171d25"); buttons.pack(fill="x", padx=18, pady=14)
-        def use_selected():
+        def selected_path():
             sel = listing.curselection()
-            if not sel:
+            return backups[sel[0]] if sel else None
+        def update_path(_event=None):
+            chosen = selected_path()
+            if chosen:
+                path_var.set(str(chosen))
+        def open_selected():
+            chosen = selected_path()
+            if chosen is None:
                 messagebox.showinfo(APP_NAME, "Select a backup first.", parent=dialog); return
-            result["path"] = backups[sel[0]]
+            if not chosen.is_dir():
+                messagebox.showerror(APP_NAME, f"Backup folder no longer exists:\n{chosen}", parent=dialog); return
+            try:
+                if os.name == "nt": os.startfile(str(chosen))
+                elif sys.platform == "darwin": subprocess.Popen(["open", str(chosen)])
+                else: subprocess.Popen(["xdg-open", str(chosen)])
+                self.log(f"Opened exact selected backup folder: {chosen}")
+            except Exception as exc:
+                messagebox.showerror(APP_NAME, f"Could not open backup folder:\n{chosen}\n\n{exc}", parent=dialog)
+        def use_selected():
+            chosen = selected_path()
+            if chosen is None:
+                messagebox.showinfo(APP_NAME, "Select a backup first.", parent=dialog); return
+            if not chosen.is_dir() or not any(item.is_file() for item in chosen.rglob("*")):
+                messagebox.showerror(APP_NAME, f"Selected backup is no longer available:\n{chosen}", parent=dialog); return
+            result["path"] = chosen
             dialog.destroy()
+        listing.bind("<<ListboxSelect>>", update_path)
+        listing.selection_set(0)
+        buttons = tk.Frame(dialog, bg="#171d25"); buttons.pack(fill="x", padx=18, pady=14)
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Open backup folder", command=open_selected).pack(side="right", padx=(0, 8))
         ttk.Button(buttons, text="Use selected backup", command=use_selected, style="Accent.TButton").pack(side="right")
         listing.bind("<Double-Button-1>", lambda _e: use_selected())
         self.root.wait_window(dialog)
         return result["path"]
 
     def restore_from_path(self, account, src, reason="manual"):
+        """Restore transactionally; verify file contents before and after activation."""
         if hunt_running():
             raise RuntimeError("Close Hunt: Showdown before restoring userdata.")
-        if not src.is_dir() or not any(f.is_file() for f in src.rglob("*")):
-            raise RuntimeError(f"Selected backup is empty or unavailable: {src}")
-        if not self.profile_file.parent.exists():
-            raise RuntimeError(f"Hunt profile parent folder does not exist: {self.profile_file.parent}")
-        if self.profile_file.is_dir():
+        src = Path(src).resolve()
+        destination = Path(self.profile_file).resolve()
+        self.log(f"RESTORE START: source={src}; source_exists={src.is_dir()}; destination={destination}; userdata_root={self.userdata_root.resolve()}")
+        if not src.is_dir():
+            raise RuntimeError(f"Selected backup folder does not exist:\n{src}")
+        source_manifest = self._folder_manifest(src)
+        if not source_manifest:
+            raise RuntimeError(f"Selected backup is empty or unavailable:\n{src}")
+        if not destination.parent.is_dir():
+            raise RuntimeError(f"Hunt profile parent folder does not exist:\n{destination.parent}")
+        if src == destination or src in destination.parents or destination in src.parents:
+            raise RuntimeError("Source and destination paths overlap; restore was blocked for safety.")
+
+        stamp = datetime.now().strftime("%H%M%S_%f")
+        safety = None
+        if destination.is_dir():
             safety_dir = self.data_root / "SafetyBackups" / datetime.now().strftime("%Y%m%d")
             safety_dir.mkdir(parents=True, exist_ok=True)
-            safety = safety_dir / f"{account['steamid']}_default_{datetime.now():%H%M%S}_{reason}"
-            shutil.copytree(self.profile_file, safety)
-            self.log(f"Created pre-restore safety backup: {safety}")
-        temp = self.profile_file.with_name(self.profile_file.name + ".ham_tmp")
-        if temp.exists():
-            shutil.rmtree(temp) if temp.is_dir() else temp.unlink()
-        shutil.copytree(src, temp)
-        if self.profile_file.exists():
-            shutil.rmtree(self.profile_file)
-        os.replace(temp, self.profile_file)
-        self.log(f"Restored selected backup {src} for {account['persona']} ({account['steamid']})")
-        return True
+            safety = safety_dir / f"{account['steamid']}_default_{stamp}_{reason}"
+            shutil.copytree(destination, safety)
+            self.log(f"RESTORE SAFETY COPY: {safety}")
+
+        temp = destination.with_name(destination.name + f".ham_tmp_{stamp}")
+        old = destination.with_name(destination.name + f".ham_old_{stamp}")
+        try:
+            shutil.copytree(src, temp)
+            staged_manifest = self._folder_manifest(temp)
+            if staged_manifest != source_manifest:
+                raise RuntimeError(
+                    "Restore staging verification failed: copied files do not exactly match the selected backup.\n"
+                    f"Source: {len(source_manifest)} files / {sum(v[0] for v in source_manifest.values())} bytes\n"
+                    f"Staged: {len(staged_manifest)} files / {sum(v[0] for v in staged_manifest.values())} bytes\n"
+                    f"Staging folder: {temp}"
+                )
+            self.log(f"RESTORE STAGE VERIFIED: {len(staged_manifest)} files; source={src}; staging={temp}")
+
+            if destination.exists():
+                os.replace(destination, old)
+            try:
+                os.replace(temp, destination)
+            except Exception:
+                if old.exists() and not destination.exists():
+                    os.replace(old, destination)
+                raise
+
+            final_manifest = self._folder_manifest(destination)
+            if final_manifest != source_manifest:
+                # Roll back to the previous live profile whenever possible.
+                if destination.exists():
+                    shutil.rmtree(destination)
+                if old.exists():
+                    os.replace(old, destination)
+                raise RuntimeError(
+                    "Final restore verification failed; the previous live profile was restored when available.\n"
+                    f"Expected: {len(source_manifest)} files; found: {len(final_manifest)} files.\n"
+                    f"Destination: {destination}"
+                )
+            if old.exists():
+                shutil.rmtree(old)
+            self.log(
+                f"RESTORE SUCCESS VERIFIED: source={src}; destination={destination}; "
+                f"files={len(final_manifest)}; bytes={sum(v[0] for v in final_manifest.values())}; safety={safety}"
+            )
+            return True
+        except Exception as exc:
+            if temp.exists():
+                shutil.rmtree(temp, ignore_errors=True)
+            self.log(f"RESTORE FAILURE: source={src}; destination={destination}; temp={temp}; old={old}; {type(exc).__name__}: {exc}")
+            raise
 
     def restore_for_account(self, account, reason="automatic"):
         if hunt_running():
             self.log("Restore postponed because Hunt is running")
             return False
         src = self.latest_backup_path(account["steamid"])
-        if not src.is_dir():
-            self.log(f"No saved userdata folder for {account['steamid']}; restore skipped")
+        if not src.is_dir() or not any(item.is_file() for item in src.rglob("*")):
+            self.log(f"No usable saved userdata folder for {account['steamid']}; restore skipped; checked={src}")
             return False
         if not self.profile_file.parent.exists():
             self.log(f"Restore skipped: profile folder does not exist: {self.profile_file.parent}")
             return False
-        if self.profile_file.is_dir():
-            safety_dir = self.data_root / "SafetyBackups" / datetime.now().strftime("%Y%m%d")
-            safety_dir.mkdir(parents=True, exist_ok=True)
-            safety = safety_dir / f"{account['steamid']}_default_{datetime.now():%H%M%S}"
-            shutil.copytree(self.profile_file, safety)
-            self.log(f"Created pre-restore safety backup: {safety}")
-        temp = self.profile_file.with_name(self.profile_file.name + ".ham_tmp")
-        if temp.exists():
-            shutil.rmtree(temp) if temp.is_dir() else temp.unlink()
-        shutil.copytree(src, temp)
-        if self.profile_file.exists():
-            shutil.rmtree(self.profile_file)
-        os.replace(temp, self.profile_file)
-        self.log(f"Restored userdata for {account['persona']} ({account['steamid']})")
-        return True
+        try:
+            return self.restore_from_path(account, src, reason)
+        except Exception as exc:
+            self.log(f"Automatic restore failed for {account['steamid']}: {type(exc).__name__}: {exc}")
+            return False
 
     def monitor_tick(self):
         try:
@@ -997,7 +1237,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        logdir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "HuntAccountManager" / "logs"
+        logdir = app_data_root() / "logs"
         logdir.mkdir(parents=True, exist_ok=True)
         with (logdir / "startup_error.log").open("a", encoding="utf-8") as f:
             f.write(f"[{datetime.now()}] {type(exc).__name__}: {exc}\n")
