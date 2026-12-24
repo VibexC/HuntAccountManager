@@ -1,4 +1,4 @@
-# Hunt Account Manager v1.2.7
+# Hunt Account Manager v1.2.9.1
 
 A Windows desktop utility for managing locally remembered Steam accounts and backing up/restoring Hunt: Showdown 1896 profile userdata.
 
@@ -6,7 +6,7 @@ A Windows desktop utility for managing locally remembered Steam accounts and bac
 
 The screenshot below is an illustrative privacy-safe mock-up. Account names, avatars, dates, and Steam identifiers are fictional or masked; it is not a screenshot of a real user's Steam library.
 
-![Hunt Account Manager v1.2.7 privacy-safe preview](docs/screenshots/HuntAccountManager-v1.1.8-demo.png)
+![Hunt Account Manager v1.2.9.1 privacy-safe preview](docs/screenshots/HuntAccountManager-v1.1.8-demo.png)
 
 ## Features
 
@@ -30,7 +30,7 @@ The screenshot below is an illustrative privacy-safe mock-up. Account names, ava
 
 ## Run from source
 
-1. Extract the ZIP, keeping the `HuntAccountManager-v1.2.7` folder intact.
+1. Extract the ZIP, keeping the `HuntAccountManager-v1.2.9` folder intact.
 2. Install Python 3.10+ if it is not already installed.
 3. Double-click `START.bat`.
 
@@ -40,7 +40,7 @@ The launcher first checks for `python.exe` / `python3.exe` and only falls back t
 
 1. Run `BUILD_EXE.bat` on Windows.
 2. The script prefers `python.exe` / `python3.exe` and uses `py -3` only as a fallback, then installs/checks PyInstaller and Pillow.
-3. The executable is written to `dist/HuntAccountManager-v1.2.7.exe`.
+3. The executable is written to `dist/HuntAccountManager-v1.2.9.1.exe`.
 
 The executable must be built on Windows; this source archive does not contain a prebuilt EXE.
 
@@ -107,3 +107,20 @@ This project is licensed under the MIT License. See `LICENSE`.
 
 - Reduced account tile and avatar dimensions to show more Steam accounts at once.
 - Removed the last-login display row so missing Steam timestamps no longer show “Last login unavailable”.
+
+
+### Account visibility and backup status (v1.2.7)
+
+Use **Hide selected Steam account** in the bottom options row to hide the currently selected account from the dashboard. Enable **Show all hidden Steam accounts** to display hidden accounts again. These choices persist between launches. At startup, the app checks each account's `Userdata/<SteamID>` backup directory. If the directory is missing, **NO BACKUP FOLDER** appears directly below the Steam account name; if the directory exists but contains no usable backup, the app shows **NO BACKUP YET**.
+
+
+## v1.2.9 release notes
+
+- Based on the v1.2.7 codebase, not the experimental optimized-source build.
+- Hide selected Steam account, show all hidden Steam accounts, and unhide a selected hidden account using the same checkbox.
+- Check backup folders at startup and refresh; show **NO BACKUP FOLDER** below the Steam account name when absent, or **NO BACKUP YET** when the folder exists but has no usable backup.
+
+
+## v1.2.9.1 hotfix
+
+Fixed startup initialization of the Hide/Unhide selected Steam account control. The hide/show behavior follows the working v1.2.8 logic, with the selected account label synchronized safely.

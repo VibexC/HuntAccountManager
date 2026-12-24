@@ -10,7 +10,7 @@ except Exception:
     Image = ImageTk = None
 
 APP_NAME = "Hunt Account Manager"
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.9"
 STEAMID64_BASE = 76561197960265728
 GAME_EXE_NAMES = {"hunt.exe", "huntgame.exe", "huntshowdown.exe"}
 
@@ -185,6 +185,8 @@ class HuntAccountManager:
         (self.data_root / "logs").mkdir(parents=True, exist_ok=True)
         self.settings = self.load_settings()
         self.auto_enabled = self.settings.get("automatic_monitoring", True)
+        self.hidden_accounts = set(str(x) for x in self.settings.get("hidden_steam_accounts", []))
+        self.show_hidden_accounts = bool(self.settings.get("show_hidden_steam_accounts", False))
         self.last_account = None
         self.pending_account = None
         self.pending_since = 0
@@ -211,6 +213,8 @@ class HuntAccountManager:
 
     def save_settings(self):
         self.settings["automatic_monitoring"] = bool(self.auto_var.get())
+        self.settings["hidden_steam_accounts"] = sorted(self.hidden_accounts)
+        self.settings["show_hidden_steam_accounts"] = bool(self.show_hidden_var.get()) if hasattr(self, "show_hidden_var") else self.show_hidden_accounts
         self.config_file.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
 
     def log(self, msg):
@@ -304,6 +308,12 @@ class HuntAccountManager:
         ttk.Checkbutton(monitor, text="Automatic account monitoring", variable=self.auto_var, command=self.on_auto_toggle, style="Small.TCheckbutton").pack(side="left", anchor="w")
         self.delete_backup_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(monitor, text="Delete selected account backup", variable=self.delete_backup_var, command=self.delete_selected_backup, style="Small.TCheckbutton").pack(side="left", anchor="w", padx=(22, 0))
+        # Keep the visibility control fully initialized before the first account refresh.
+        self.hide_selected_var = tk.BooleanVar(value=False)
+        self.hide_selected_text = tk.StringVar(value="Hide selected Steam account")
+        ttk.Checkbutton(monitor, textvariable=self.hide_selected_text, variable=self.hide_selected_var, command=self.toggle_selected_hidden, style="Small.TCheckbutton").pack(side="left", anchor="w", padx=(22, 0))
+        self.show_hidden_var = tk.BooleanVar(value=self.show_hidden_accounts)
+        ttk.Checkbutton(monitor, text="Show all hidden Steam accounts", variable=self.show_hidden_var, command=self.toggle_show_hidden, style="Small.TCheckbutton").pack(side="left", anchor="w", padx=(18, 0))
         tk.Label(monitor, text="ⓘ  Restores and overrides create safety copies · Passwords are never stored", bg="#111b25", fg="#9eafbf", font=("Segoe UI", 9)).pack(side="right")
 
         footer = tk.Frame(self.root, bg="#111b25", highlightthickness=1, highlightbackground="#294052", padx=14, pady=9)
@@ -339,6 +349,29 @@ class HuntAccountManager:
             card.grid_configure(row=index // columns, column=index % columns, padx=5, pady=5, sticky="n")
         for col in range(columns):
             self.tile_frame.grid_columnconfigure(col, weight=1, uniform="account_tiles")
+
+    def toggle_selected_hidden(self):
+        account = self.selected_account()
+        if not account:
+            self.hide_selected_var.set(False)
+            messagebox.showinfo(APP_NAME, "Select a Steam account first.")
+            return
+        sid = str(account["steamid"])
+        if self.hide_selected_var.get():
+            self.hidden_accounts.add(sid)
+            self.log(f"Hidden Steam account {sid} ({account['persona']})")
+            self.save_settings()
+            self.refresh_accounts()
+        else:
+            self.hidden_accounts.discard(sid)
+            self.log(f"Unhidden Steam account {sid} ({account['persona']})")
+            self.save_settings()
+            self.refresh_accounts()
+
+    def toggle_show_hidden(self):
+        self.show_hidden_accounts = bool(self.show_hidden_var.get())
+        self.save_settings()
+        self.refresh_accounts()
 
     def delete_selected_backup(self):
         if not self.delete_backup_var.get():
@@ -525,6 +558,14 @@ class HuntAccountManager:
 
     def select_account(self, sid):
         self.selected_sid = sid
+        if hasattr(self, "hide_selected_var"):
+            is_hidden = str(sid) in self.hidden_accounts
+            self.hide_selected_var.set(is_hidden)
+            if hasattr(self, "hide_selected_text"):
+                self.hide_selected_text.set(
+                    "Unhide selected Steam account" if is_hidden
+                    else "Hide selected Steam account"
+                )
         for key, card in self.tile_widgets.items():
             account = next((a for a in self.accounts if a["steamid"] == key), None)
             is_active = bool(account and self.current_account() and self.current_account()["steamid"] == key)
@@ -542,14 +583,19 @@ class HuntAccountManager:
         self.tile_widgets = {}
         self.tile_avatar_labels = {}
         current = self.current_account()
+        visible_accounts = self.accounts if self.show_hidden_var.get() else [a for a in self.accounts if str(a["steamid"]) not in self.hidden_accounts]
         if hasattr(self, "accounts_heading"):
-            self.accounts_heading.configure(text=f"STEAM ACCOUNTS ({len(self.accounts)})")
-        for a in self.accounts:
+            hidden_count = sum(1 for a in self.accounts if str(a["steamid"]) in self.hidden_accounts)
+            suffix = f" · {hidden_count} hidden" if hidden_count else ""
+            self.accounts_heading.configure(text=f"STEAM ACCOUNTS ({len(visible_accounts)}){suffix}")
+        for a in visible_accounts:
             sid = a["steamid"]
+            account_folder = self.userdata_root / str(sid)
             backup = self.latest_backup_path(sid)
             has_backup = backup.is_dir() and any(f.is_file() for f in backup.rglob("*"))
+            has_backup_folder = account_folder.is_dir()
             is_active = bool(current and current["steamid"] == sid)
-            status = "ACTIVE" if is_active else ("BACKUP SAVED" if has_backup else "NO BACKUP")
+            status = "NO BACKUP FOLDER" if not has_backup_folder else ("ACTIVE" if is_active else ("BACKUP SAVED" if has_backup else "NO BACKUP YET"))
             status_color = "#55d878" if status in ("ACTIVE", "BACKUP SAVED") else "#f05b60"
             card = tk.Frame(self.tile_frame, bg="#101923", width=190, height=184,
                             highlightthickness=2,
@@ -565,12 +611,11 @@ class HuntAccountManager:
                 avatar.image = cached_tile
             account_label = tk.Label(card, text=a["account"], bg="#101923", fg="#dce4ed", font=("Segoe UI", 8), wraplength=174, justify="center")
             account_label.place(x=6, y=91, width=174, height=20)
+            # Backup-folder status is shown directly beneath the Steam account name.
+            status_label = tk.Label(card, text=status, bg="#101923", fg=status_color, font=("Segoe UI", 8, "bold"))
+            status_label.place(x=6, y=111, width=174, height=18)
             persona_label = tk.Label(card, text=a["persona"], bg="#101923", fg="#f5f7fa", font=("Segoe UI", 10, "bold"), wraplength=174, justify="center")
-            persona_label.place(x=6, y=114, width=174, height=24)
-            # Last-login timestamps from Steam can be absent or inconsistent across accounts.
-            # Keep the compact tile clean and do not display a misleading fallback label.
-            status_label = tk.Label(card, text=status, bg="#101923", fg=status_color, font=("Segoe UI", 9, "bold"))
-            status_label.place(x=6, y=148, width=174, height=22)
+            persona_label.place(x=6, y=132, width=174, height=24)
             for widget in (card, avatar, account_label, persona_label, status_label):
                 widget.bind("<Button-1>", lambda e, account_id=sid: self.select_account(account_id))
             self.tile_widgets[sid] = card
@@ -582,10 +627,14 @@ class HuntAccountManager:
             self.current_label.set("No verified active Steam account detected\nSteam may not expose an active session yet.")
         if not initial:
             self.log(f"Account list refreshed ({len(self.accounts)} account(s))")
-        target = previous_selection if previous_selection and any(a["steamid"] == previous_selection for a in self.accounts) else (current["steamid"] if current else None)
+        visible_ids = {str(a["steamid"]) for a in visible_accounts}
+        target = previous_selection if previous_selection and previous_selection in visible_ids else (current["steamid"] if current and str(current["steamid"]) in visible_ids else (visible_accounts[0]["steamid"] if visible_accounts else None))
         if target:
             self.select_account(target)
         else:
+            self.selected_sid = None
+            self.hide_selected_var.set(False)
+            self.account_detail.set("No visible Steam account selected. Enable 'Show all hidden Steam accounts' to display hidden accounts.")
             self.on_select()
         active_text = f"Steam: Detected · {current['persona']}" if current else "Steam: active account not verified"
         monitor_text = "Monitoring: Active" if self.auto_var.get() else "Monitoring: Off"
@@ -808,18 +857,23 @@ class HuntAccountManager:
             self.account_detail.set("Select an account to view its backup status."); return
         self.selected_sid = a["steamid"]
         self.load_avatar(a)
+        account_folder = self.userdata_root / str(a["steamid"])
         p = self.latest_backup_path(a["steamid"])
-        if p.exists():
+        if not account_folder.is_dir():
+            info = "No backup folder"
+        elif p.is_dir() and any(f.is_file() for f in p.rglob("*")):
             saved_at = self.backup_created_at(a["steamid"], p)
             st = saved_at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-            total = sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.is_dir() else 0
-            count = sum(1 for f in p.rglob("*") if f.is_file()) if p.is_dir() else 0
             meta = self._read_backup_metadata(a["steamid"]).get(p.name, {})
-            if meta:
-                total, count = meta.get("bytes", total), meta.get("files", count)
+            if meta and "bytes" in meta and "files" in meta:
+                total, count = meta["bytes"], meta["files"]
+            else:
+                files = [f for f in p.rglob("*") if f.is_file()]
+                total, count = sum(f.stat().st_size for f in files), len(files)
             info = f"Backup available · {count} files · {total:,} bytes · last saved {st}"
-        else: info = "No backup exists for this account yet."
-        self.account_detail.set(f"{a['persona']}  |  {a['account']}\nSteamID64: {a['steamid']}\n{info}")
+        else:
+            info = "No backup yet"
+        self.account_detail.set(f"{a['persona']}  |  {a['account']}\n{info}\nSteamID64: {a['steamid']}")
 
     def safe_backup_current(self, steamid, reason="manual"):
         """Create a backup transactionally and verify the final on-disk folder."""

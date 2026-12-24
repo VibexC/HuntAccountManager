@@ -1,3 +1,17 @@
+## v1.2.9.1 – account visibility startup hotfix
+
+- Fixed startup crash caused by the selected-account visibility label not being initialized.
+- Restored the v1.2.8 hide/show behavior and retained the dynamic Hide/Unhide selected account label.
+- Kept persistent hidden-account settings and Show all hidden Steam accounts.
+
+## v1.2.9 – account visibility and backup status
+
+- Based on the v1.2.7 codebase; excludes the experimental optimized-source build changes.
+- Added persistent **Hide selected Steam account** and **Show all hidden Steam accounts** controls.
+- The selected-account control changes to **Unhide selected Steam account** when a hidden account is selected while hidden accounts are shown.
+- At startup and refresh, checks each account's backup folder. Missing folders show **NO BACKUP FOLDER** directly below the Steam account name; existing folders without usable backups show **NO BACKUP YET**.
+- Selected-account details display the backup-folder status.
+
 ## 1.2.7
 - Fixed backup/restore/override paths to use the detected Store Python userdata root consistently.
 - Removed the obsolete Windows backup migration action.
@@ -50,3 +64,13 @@
 - START.bat now closes after successful launch; failures remain visible.
 - BUILD_EXE.bat now closes after successful build; failures remain visible.
 - Preserved the README history and screenshot assets from v1.1.6.
+
+
+## v1.2.7 – account visibility and backup-folder status
+
+- Added a persistent **Hide selected Steam account** toggle.
+- Added **Show all hidden Steam accounts** to reveal accounts hidden from the dashboard.
+- Hidden-account preferences are saved in `settings.json`.
+- At startup and on refresh, each Steam account is checked for its per-account backup folder.
+- Accounts without a backup directory now display **NO BACKUP FOLDER** directly below the Steam account name; existing directories without a usable backup display **NO BACKUP YET**.
+- The selected-account details now show the backup-folder status immediately below the account name.
