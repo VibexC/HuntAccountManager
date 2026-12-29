@@ -1,0 +1,56 @@
+name: Windows build and checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build and verify the packaged inventory
+        shell: cmd
+        run: call Build_EXE.bat
+      - name: Run isolated Windows tests
+        shell: pwsh
+        run: |
+          $bin = (Get-ChildItem dist/*.exe)[0]
+          $python = (Resolve-Path .build-env/Scripts/python.exe).Path
+          $src = (Get-Location).Path
+          $temp = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/desktop-checks"
+          Set-Location $temp
+          & $python "$src/test.py"
+          if ($LASTEXITCODE) { throw "Source checks failed" }
+          $p = Start-Process -FilePath $bin.FullName -ArgumentList '--ui-test' -WindowStyle Hidden -PassThru
+          if (!$p.WaitForExit(90000)) { throw 'Application test timed out' }
+          if ($p.ExitCode -ne 0) { throw 'Application exited with an error' }
+          if (!(Test-Path 'settings-result.txt') -or (Test-Path 'ui-error.txt')) { throw 'Application test did not pass' }
+      - name: Collect notices, Windows ZIP and checksums
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md,THIRD_PARTY_LICENSES.txt dist
+          Compress-Archive -Path dist/* -DestinationPath package.zip
+          Move-Item package.zip dist
+          Get-ChildItem dist -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hunt-Account-Manager-windows-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostic-${{ github.run_id }}
+          path: build.log
+          if-no-files-found: ignore
